@@ -3,7 +3,7 @@
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-from spamguard.config import RAW, SEED, TEST_SIZE
+from spamguard.config import PROCESSED_DIR, RAW, SEED, TEST_SIZE
 
 data = []
 with open(RAW) as f:
@@ -22,11 +22,11 @@ x_train, x_test, y_train, y_test = train_test_split(
     x, y, test_size=TEST_SIZE, random_state=SEED
 )
 
-df.to_csv("data/processed/sms.csv", index=False)
+df.to_csv(f"{PROCESSED_DIR}/sms.csv", index=False)
 
-train_df = pd.DataFrame({"message": x_train, "label": y_train}).to_csv(
-    "data/processed/train.csv", index=False
+pd.DataFrame({"message": x_train, "label": y_train}).to_csv(
+    f"{PROCESSED_DIR}/train.csv", index=False
 )
-test_df = pd.DataFrame({"message": x_test, "label": y_test}).to_csv(
-    "data/processed/test.csv", index=False
+pd.DataFrame({"message": x_test, "label": y_test}).to_csv(
+    f"{PROCESSED_DIR}/test.csv", index=False
 )
