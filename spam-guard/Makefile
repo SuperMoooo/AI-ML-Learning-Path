@@ -1,7 +1,7 @@
 # Project commands
 # make data, make train, make evaluate, make predict MESSAGE="..."
 
-.PHONY: data train evaluate predict
+.PHONY: data train eval predict
 
 data:
 	python -m spamguard.dataset
@@ -9,8 +9,8 @@ data:
 train:
 	python -m spamguard.modeling.train --model logreg --save
 
-evaluate:
-	python -m spamguard.evaluate
+eval:
+	python -m spamguard.eval
 
 predict:
 	python -m spamguard.modeling.predict "$(MESSAGE)"

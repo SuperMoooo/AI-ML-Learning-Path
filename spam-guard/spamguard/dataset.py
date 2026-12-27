@@ -30,7 +30,7 @@ def main() -> None:
     data = []
     with open(RAW) as f:
         for line in f:
-            label, message = line.split("\t")
+            label, message = line.split("\t", 1)
             data.append(
                 {"label": 1 if label == "spam" else 0, "message": message.strip()}
             )
@@ -43,10 +43,12 @@ def main() -> None:
     y = df["label"]
 
     x_train, x_test, y_train, y_test = train_test_split(
-        x, y, test_size=TEST_SIZE, random_state=SEED
+        x, y, test_size=TEST_SIZE, random_state=SEED, stratify=y
     )
 
-    df.to_csv(f"{PROCESSED_DIR}/sms.csv", index=False)
+    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+
+    df.to_csv(PROCESSED_DIR / "sms.csv", index=False)
 
     pd.DataFrame({"message": x_train, "label": y_train}).to_csv(TRAIN_CSV, index=False)
     pd.DataFrame({"message": x_test, "label": y_test}).to_csv(TEST_CSV, index=False)

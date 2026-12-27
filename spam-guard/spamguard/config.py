@@ -17,5 +17,5 @@ TEST_SIZE = 0.2
 
 # The pipeline that gets saved and used for predictions.
 CHOSEN_MODEL = "logreg"
-# Lowest probability that counts as spam. Printed by `make evaluate`.
-THRESHOLD = 0.22484115568712187
+# Lowest probability that counts as spam. Printed by `make eval`.
+THRESHOLD = 0.21587170740168568
