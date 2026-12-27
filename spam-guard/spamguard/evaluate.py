@@ -1,7 +1,25 @@
-"""Choose the spam threshold on the train split, or score the saved model.
+"""Check how good the spam model is.
 
-Without options: pick the threshold and show its mistakes (train split only).
-With --final: score the saved model on the test split.
+The model gives every message a spam score from 0 to 1.
+The threshold is the cutoff: a score at or above it is flagged as spam.
+
+    score   0.0 ------------|------------------------- 1.0
+                        threshold
+            "not spam"      |      "spam"
+
+Two ways to run this file:
+
+    python -m spamguard.evaluate           pick a threshold (train messages)
+        messages -> spam scores -> threshold -> report, graph, mistakes
+
+    python -m spamguard.evaluate --final   final exam (test messages)
+        saved model -> spam scores -> metrics table
+
+Words used in the code:
+    label 1 = really spam, label 0 = really a normal message
+    flagged = the model says "spam"
+    false positive = normal message flagged by mistake
+    false negative = spam that got through
 """
 
 import argparse
@@ -25,55 +43,93 @@ from spamguard.dataset import load_test_data, load_train_data
 from spamguard.modeling.predict import load_model
 from spamguard.modeling.train import MODEL_BUILDERS
 
-# Business rule: at most 1% of real messages may be flagged as spam.
+# Business rule: at most 1% of normal messages may be flagged as spam.
 MAX_FALSE_POSITIVE_RATE = 0.01
 MISTAKES_SHOWN = 10
 
 
-def out_of_fold_probabilities(
+# --- Step 1: give every message a spam score ---------------------------------
+
+
+def score_unseen_messages(
     model: Pipeline, messages: pd.Series, labels: pd.Series
 ) -> npt.NDArray[np.float64]:
-    """Return each message's spam probability from a model that never saw it."""
-    probabilities = cross_val_predict(
+    """Return a spam score for each message, from a model that never saw it."""
+    # Scoring a message the model learned from is like giving students the exam
+    # answers first. So the messages are cut in 5 parts, and each part is scored
+    # by a model that learned from the other 4:
+    #
+    #   round 1:  [score] [learn] [learn] [learn] [learn]
+    #   round 2:  [learn] [score] [learn] [learn] [learn]
+    #   ...and so on until every part has been scored once.
+    both_scores = cross_val_predict(
         model, messages, labels, cv=5, method="predict_proba"
     )
-    # Column 1 is the probability of label 1 (spam).
-    return probabilities[:, 1]
+    # Each row is [score for "not spam", score for "spam"]. Keep the second.
+    return both_scores[:, 1]
 
 
-def choose_threshold(
-    labels: pd.Series, spam_probabilities: npt.NDArray[np.float64]
-) -> float:
-    """Return the lowest threshold that keeps false positives within the limit."""
-    # The limit is a false positive rate, which roc_curve reports and
-    # precision_recall_curve does not.
-    false_positive_rates, _, thresholds = roc_curve(
-        labels, spam_probabilities, drop_intermediate=False
+# --- Step 2: pick the cutoff -------------------------------------------------
+
+
+def pick_threshold(labels: pd.Series, spam_scores: npt.NDArray[np.float64]) -> float:
+    """Return the lowest threshold that still obeys the 1% rule."""
+    # roc_curve tries every possible threshold, from high to low. For each one it
+    # tells which fraction of normal messages would be wrongly flagged. The
+    # middle value it returns (fraction of spam caught) is not needed here.
+    wrongly_flagged_rates, _, thresholds = roc_curve(
+        labels, spam_scores, drop_intermediate=False
     )
-    # Thresholds go from high to low, so the last allowed one catches the most spam.
-    allowed = thresholds[false_positive_rates <= MAX_FALSE_POSITIVE_RATE]
-    return float(allowed[-1])
+    allowed_thresholds = thresholds[wrongly_flagged_rates <= MAX_FALSE_POSITIVE_RATE]
+    # The list goes from high to low, so the last one is the lowest: it catches
+    # the most spam without breaking the rule.
+    return float(allowed_thresholds[-1])
 
 
-def save_threshold_plot(
+# --- Step 3: show the results ------------------------------------------------
+
+
+def print_threshold_report(
     labels: pd.Series,
-    spam_probabilities: npt.NDArray[np.float64],
+    spam_scores: npt.NDArray[np.float64],
     threshold: float,
 ) -> None:
-    """Save precision and recall against the threshold as an image."""
-    precision, recall, thresholds = precision_recall_curve(labels, spam_probabilities)
+    """Print the threshold and what it does to each kind of message."""
+    # An array of True/False, one per message.
+    is_flagged = spam_scores >= threshold
 
-    figure, axes = plt.subplots()
-    # precision and recall have one more value than thresholds: drop the last.
-    axes.plot(thresholds, precision[:-1], label="precision")
-    axes.plot(thresholds, recall[:-1], label="recall")
-    axes.axvline(
+    # labels == 0 keeps only the normal messages. True counts as 1 and False as 0,
+    # so the mean of True/False values is the fraction that is True.
+    normal_flagged_fraction = is_flagged[labels == 0].mean()
+    spam_caught_fraction = is_flagged[labels == 1].mean()
+
+    # All the decimals are printed: rounding down can break the 1% rule.
+    print(f"THRESHOLD = {threshold}")
+    print(f"real messages flagged: {normal_flagged_fraction:.2%}")
+    print(f"spam caught: {spam_caught_fraction:.2%}")
+
+
+def save_threshold_graph(
+    labels: pd.Series,
+    spam_scores: npt.NDArray[np.float64],
+    threshold: float,
+) -> None:
+    """Save a graph of precision and recall for every possible threshold."""
+    precision, recall, thresholds = precision_recall_curve(labels, spam_scores)
+
+    figure, graph = plt.subplots()
+    # sklearn returns one more precision and recall value than thresholds, so the
+    # last one is dropped ([:-1]) to make the lists the same length.
+    graph.plot(thresholds, precision[:-1], label="precision")
+    graph.plot(thresholds, recall[:-1], label="recall")
+    # Vertical dashed line where the chosen threshold is.
+    graph.axvline(
         threshold, color="gray", linestyle="--", label=f"threshold {threshold:.3f}"
     )
-    axes.set_xlabel("threshold")
-    axes.set_ylabel("score")
-    axes.set_title(f"{CHOSEN_MODEL}: precision and recall by threshold")
-    axes.legend()
+    graph.set_xlabel("threshold")
+    graph.set_ylabel("score")
+    graph.set_title(f"{CHOSEN_MODEL}: precision and recall by threshold")
+    graph.legend()
 
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     path = FIGURES_DIR / f"{CHOSEN_MODEL}_precision_recall.png"
@@ -82,85 +138,94 @@ def save_threshold_plot(
     print(f"Saved {path}")
 
 
-def print_mistakes(title: str, messages: pd.Series, probabilities: pd.Series) -> None:
-    """Print each wrongly classified message after its spam probability."""
-    print(f"\n{title} ({len(probabilities)} in total, showing {MISTAKES_SHOWN})")
-    for index, probability in probabilities.head(MISTAKES_SHOWN).items():
-        print(f"  {probability:.3f}  {messages[index]}")
+def print_messages(title: str, messages: pd.Series, spam_scores: pd.Series) -> None:
+    """Print the first few messages of a group, each after its spam score."""
+    print(f"\n{title} ({len(spam_scores)} in total, showing {MISTAKES_SHOWN})")
+    # The index is the message's row number, used to look up its text.
+    for row_number, spam_score in spam_scores.head(MISTAKES_SHOWN).items():
+        print(f"  {spam_score:.3f}  {messages[row_number]}")
 
 
 def print_worst_mistakes(
     messages: pd.Series,
     labels: pd.Series,
-    spam_probabilities: npt.NDArray[np.float64],
+    spam_scores: npt.NDArray[np.float64],
 ) -> None:
-    """Print the false positives and negatives the model was most wrong about."""
-    probabilities = pd.Series(spam_probabilities, index=labels.index)
-    is_flagged = probabilities >= THRESHOLD
+    """Print the mistakes the model was most sure about."""
+    # Attach row numbers to the scores, so each score can find its message.
+    scores_by_row = pd.Series(spam_scores, index=labels.index)
+    # Uses the THRESHOLD saved in config.py, not the one just picked.
+    is_flagged = scores_by_row >= THRESHOLD
 
-    false_positives = probabilities[is_flagged & (labels == 0)]
-    false_negatives = probabilities[~is_flagged & (labels == 1)]
+    # & means "and", ~ means "not".
+    false_positives = scores_by_row[is_flagged & (labels == 0)]
+    false_negatives = scores_by_row[~is_flagged & (labels == 1)]
 
-    print_mistakes(
+    # Worst first: a normal message with a high score, spam with a low score.
+    print_messages(
         "False positives: real messages flagged as spam",
         messages,
         false_positives.sort_values(ascending=False),
     )
-    print_mistakes(
+    print_messages(
         "False negatives: spam that got through",
         messages,
         false_negatives.sort_values(),
     )
 
 
-def scores_at_threshold(
-    labels: pd.Series, spam_probabilities: npt.NDArray[np.float64]
+# --- The two ways to run this file -------------------------------------------
+
+
+def calculate_metrics(
+    labels: pd.Series, spam_scores: npt.NDArray[np.float64]
 ) -> dict[str, float]:
-    """Return each metric when THRESHOLD decides what is spam."""
-    flagged = spam_probabilities >= THRESHOLD
+    """Return the four metrics when THRESHOLD decides what is spam."""
+    is_flagged = spam_scores >= THRESHOLD
     return {
-        "precision": float(precision_score(labels, flagged)),
-        "recall": float(recall_score(labels, flagged)),
-        "f1": float(f1_score(labels, flagged)),
-        "false positive rate": float(flagged[labels == 0].mean()),
+        # Of the flagged messages, how many were really spam?
+        "precision": float(precision_score(labels, is_flagged)),
+        # Of all the spam, how much was flagged?
+        "recall": float(recall_score(labels, is_flagged)),
+        # One number combining precision and recall.
+        "f1": float(f1_score(labels, is_flagged)),
+        # Of all the normal messages, how many were flagged?
+        "false positive rate": float(is_flagged[labels == 0].mean()),
     }
 
 
-def print_final_scores() -> None:
-    """Print test scores of the saved model beside cross-validation scores."""
+def run_threshold_analysis() -> None:
+    """Pick a threshold using the train messages and show how it behaves."""
+    messages, labels = load_train_data()
+    # A new model that has not learned anything yet.
+    model = MODEL_BUILDERS[CHOSEN_MODEL]()
+
+    spam_scores = score_unseen_messages(model, messages, labels)
+    threshold = pick_threshold(labels, spam_scores)
+
+    print_threshold_report(labels, spam_scores, threshold)
+    save_threshold_graph(labels, spam_scores, threshold)
+    print_worst_mistakes(messages, labels, spam_scores)
+
+
+def run_final_test() -> None:
+    """Score the saved model on messages that were never used to build it."""
     train_messages, train_labels = load_train_data()
     test_messages, test_labels = load_test_data()
 
-    # Both columns use THRESHOLD, so they can be compared.
-    cross_validated = scores_at_threshold(
-        train_labels,
-        out_of_fold_probabilities(
-            MODEL_BUILDERS[CHOSEN_MODEL](), train_messages, train_labels
-        ),
-    )
-    test = scores_at_threshold(
-        test_labels, load_model().predict_proba(test_messages)[:, 1]
-    )
+    # Practice exam: scores on the train messages.
+    new_model = MODEL_BUILDERS[CHOSEN_MODEL]()
+    train_scores = score_unseen_messages(new_model, train_messages, train_labels)
+    train_metrics = calculate_metrics(train_labels, train_scores)
 
+    # Real exam: the saved model on the test messages. [:, 1] is the spam column.
+    test_scores = load_model().predict_proba(test_messages)[:, 1]
+    test_metrics = calculate_metrics(test_labels, test_scores)
+
+    # <22 pads the text to 22 characters on the left, >8 on the right.
     print(f"{'metric':<22}{'CV (train)':>12}{'test':>8}")
-    for metric, score in test.items():
-        print(f"{metric:<22}{cross_validated[metric]:>12.3f}{score:>8.3f}")
-
-
-def analyse_threshold() -> None:
-    """Pick the threshold, plot it and show the mistakes of the stored one."""
-    messages, labels = load_train_data()
-    model = MODEL_BUILDERS[CHOSEN_MODEL]()
-    spam_probabilities = out_of_fold_probabilities(model, messages, labels)
-    threshold = choose_threshold(labels, spam_probabilities)
-
-    flagged = spam_probabilities >= threshold
-    # Print the exact value: rounding it down can push the rate over the limit.
-    print(f"THRESHOLD = {threshold}")
-    print(f"real messages flagged: {flagged[labels == 0].mean():.2%}")
-    print(f"spam caught: {flagged[labels == 1].mean():.2%}")
-    save_threshold_plot(labels, spam_probabilities, threshold)
-    print_worst_mistakes(messages, labels, spam_probabilities)
+    for name, test_value in test_metrics.items():
+        print(f"{name:<22}{train_metrics[name]:>12.3f}{test_value:>8.3f}")
 
 
 def parse_args() -> argparse.Namespace:
@@ -173,11 +238,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
-    """Run the threshold analysis, or the final test score."""
+    """Run the threshold analysis, or the final test with --final."""
     if parse_args().final:
-        print_final_scores()
+        run_final_test()
     else:
-        analyse_threshold()
+        run_threshold_analysis()
 
 
 if __name__ == "__main__":
