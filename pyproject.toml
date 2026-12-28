@@ -11,6 +11,9 @@ dependencies = [
     "matplotlib>=3.11.2",
     "pandas",
     "scikit-learn>=1.10.0",
+    "tiktoken>=0.14.0",
+    "tokenizers>=1.0.1",
+    "truststore>=0.10.5",
 ]
 
 [tool.uv]
