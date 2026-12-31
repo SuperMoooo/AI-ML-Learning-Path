@@ -10,4 +10,7 @@ TRAIN_CSV = PROCESSED / "train.csv"
 VAL_CSV = PROCESSED / "val.csv"
 TEST_CSV = PROCESSED / "test.csv"
 
+CHECKPOINTS = ROOT / "checkpoints"
+FIGURES = ROOT / "reports" / "figures"
+
 TRAIN_CONFIG = ROOT / "configs" / "train.yaml"

@@ -11,7 +11,8 @@ wheels/
 
 .ruff_cache/
 # Saved models
-spam-guard/models/*.joblib
+*.joblib
+*.pt
 
 # All data files
 */data/*
