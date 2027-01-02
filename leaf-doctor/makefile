@@ -1,4 +1,4 @@
-.PHONY: data train eval predict
+.PHONY: data train eval gradcam predict
 
 data:
 	python -m leafdoctor.splits
@@ -8,3 +8,6 @@ train:
 
 eval:
 	python -m leafdoctor.eval
+
+gradcam:
+	python -m leafdoctor.gradcam
