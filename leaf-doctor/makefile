@@ -8,6 +8,3 @@ train:
 
 eval:
 	python -m leafdoctor.eval
-
-predict:
-	python -m leafdoctor.predict 
